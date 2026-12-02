@@ -19,8 +19,15 @@ Item {
   readonly property string stayAwakeStatePath: stayAwakeStateDir + "/stay-awake"
   readonly property int defaultScreensaverSeconds: 150
   readonly property int defaultLockSeconds: 300
-  readonly property var idleConfig: shell && shell.shellConfig && shell.shellConfig.idle
+  readonly property var scopedIdleConfig: shell && shell.shellConfig && shell.shellConfig.idle
     ? shell.shellConfig.idle : (shell && shell.idleConfig ? shell.idleConfig : ({}))
+  // Kept fresh by the file watcher below: third-party services cannot mutate
+  // or even re-read the scoped shell's config for themselves, so the service
+  // re-reads the config file directly. The scoped value is the instant
+  // fallback used before the watcher's first load (and if the file is gone).
+  property var fileIdleConfig: null
+  readonly property var idleConfig: (fileIdleConfig && typeof fileIdleConfig === "object" && Object.keys(fileIdleConfig).length > 0)
+    ? fileIdleConfig : scopedIdleConfig
   readonly property int screensaverTimeoutSeconds: secondsFromConfig(idleConfig.screensaver, defaultScreensaverSeconds)
   readonly property int lockTimeoutSeconds: secondsFromConfig(idleConfig.lock, defaultLockSeconds)
   readonly property bool screensaverEnabled: screensaverTimeoutSeconds > 0
@@ -351,6 +358,52 @@ Item {
     onFileChanged: root.refreshStayAwakeState()
   }
 
+  function applyFileIdleConfig(text) {
+    var parsed = null
+    try {
+      var data = JSON.parse(String(text || ""))
+      if (data && typeof data === "object" && data.idle && typeof data.idle === "object" && !Array.isArray(data.idle)) parsed = data.idle
+    } catch (e) { parsed = null }
+    root.fileIdleConfig = parsed
+  }
+
+  function persistIdleConfig(patch) {
+    if (!patch || typeof patch !== "object" || Array.isArray(patch)) return false
+
+    var safe = {}
+    if (typeof patch.lock === "number" && isFinite(patch.lock)) safe.lock = patch.lock
+    if (typeof patch.screensaver === "number" && isFinite(patch.screensaver)) safe.screensaver = patch.screensaver
+    if (typeof patch.respectInhibitors === "boolean") safe.respectInhibitors = patch.respectInhibitors
+    if (Object.keys(safe).length === 0) return false
+
+    var json = JSON.stringify(safe)
+    configWriteProcess.command = ["bash", "-lc",
+      "jq --argjson patch '" + json + "' '.idle = ((.idle // {}) * $patch)' \"$HOME/.config/omarchy/shell.json\" > \"$HOME/.config/omarchy/.shell.json.tmp\" && mv \"$HOME/.config/omarchy/.shell.json.tmp\" \"$HOME/.config/omarchy/shell.json\""]
+    configWriteProcess.running = true
+    return true
+  }
+
+  FileView {
+    id: shellConfigFileWatcher
+    path: root.home + "/.config/omarchy/shell.json"
+    watchChanges: true
+    printErrors: false
+    onLoaded: root.applyFileIdleConfig(text())
+    // Re-read on change (including first creation) before loading — `text()`
+    // is stale in the change signal itself, so route both paths through
+    // reload → onLoaded to always parse fresh content (same pattern the
+    // stock shell uses for shell.toml).
+    onFileChanged: reload()
+    onLoadFailed: root.applyFileIdleConfig("")
+  }
+
+  Process {
+    id: configWriteProcess
+    onExited: function(exitCode, exitStatus) {
+      root.logEvent("config-write", exitCode === 0 ? "done" : "failed code=" + exitCode + " status=" + exitStatus)
+    }
+  }
+
   Component.onCompleted: {
     logEvent("service-ready")
     refreshStayAwakeState()
@@ -377,6 +430,21 @@ Item {
 
     function toggle(): string {
       return root.setIdleEnabled(!root.idleEnabled)
+    }
+
+    // Writes a partial idle config to ~/.config/omarchy/shell.json. Applies
+    // only { lock, screensaver, respectInhibitors } (the keys this service
+    // owns); everything else is rejected. Keys are written to the file and
+    // picked up live by the file watcher — the scoped shell never sees the
+    // write, so the live file read is what keeps the service consistent.
+    function setConfig(json: string): string {
+      var parsed = null
+      try {
+        parsed = JSON.parse(String(json || "").trim())
+      } catch (e) { parsed = null }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "error:invalid-json"
+      if (!root.persistIdleConfig(parsed)) return "error:nothing-to-apply"
+      return "pending"
     }
   }
 }
