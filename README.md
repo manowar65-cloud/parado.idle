@@ -37,6 +37,16 @@ In `~/.config/omarchy/shell.json`:
 
 Stay-awake (coffee-cup indicator) still prevents lock when it is on.
 
+## Omarchy 4.6
+
+Version 1.2.0 is rebased on Omarchy 4.6's idle service. 4.6 replaced the
+terminal screensaver with a native Wayland one, which is a layer surface, so
+the old Hyprland window tracking never saw it and could cancel the lock cycle.
+4.6 detects the screensaver through its process instead. 4.6 also added a
+D-Bus `org.freedesktop.ScreenSaver` inhibitor helper; `respectInhibitors`
+now controls that too (false = ignore app wake locks). The IPC handler uses
+4.6's `ShellIpc` so `omarchy-shell idle ...` reaches this plugin.
+
 ## IPC
 
 `omarchy shell idle ...` (or `omarchy-shell idle ...`):

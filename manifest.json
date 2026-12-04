@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "parado.idle",
   "name": "Idle",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "Fernando Homem",
   "license": "MIT",
   "description": "Omarchy idle service that can ignore app wake locks so the screen still locks.",
